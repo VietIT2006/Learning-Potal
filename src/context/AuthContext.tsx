@@ -199,7 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const { data, error } = await supabase
         .from('users')
-        .select('*')
+        .select('id, username, email, full_name, fullname, role, status, join_date, joinDate, phone, balance, avatar_url, avatarUrl, two_factor_secret')
         .eq('email', email)
         .single();
 
@@ -344,48 +344,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = async (data: Partial<User>): Promise<boolean> => {
     try {
       setLoading(true);
-      
-      // Kiểm tra trùng email
-      const { data: existingEmail } = await supabase
-        .from('users')
-        .select('id')
-        .eq('email', data.email)
-        .maybeSingle();
-        
-      if (existingEmail) {
-         toast.error('Email này đã được sử dụng!');
-         return false;
-      }
-
-      // Lấy ID cao nhất để auto increment thủ công do db.json migrate
-      const { data: maxIdData } = await supabase
-        .from('users')
-        .select('id')
-        .order('id', { ascending: false })
-        .limit(1);
-        
-      const nextId = maxIdData && maxIdData.length > 0 ? maxIdData[0].id + 1 : 1;
-
-      const newUser = {
-        id: nextId,
-        username: data.username || data.email?.split('@')[0],
+      await api.post('/user/register', {
         email: data.email,
-        password: data.password, // Trong thực tế phải hash password!
-        full_name: data.fullname || 'Người dùng mới',
-        role: 'user',
-        status: 'active',
-        join_date: new Date().toISOString().split('T')[0]
-      };
-
-      const { error } = await supabase.from('users').insert([newUser]);
-      
-      if (error) throw error;
-      
+        password: data.password,
+        username: data.username,
+        fullname: data.fullname,
+      });
       toast.success('Đăng ký thành công! Bạn có thể đăng nhập ngay.');
       return true;
     } catch (error: any) {
-      console.error(error);
-      toast.error(`Đăng ký thất bại: ${error.message}`);
+      toast.error(error.response?.data?.message || 'Đăng ký thất bại');
       return false;
     } finally {
       setLoading(false);
@@ -402,41 +370,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const sendOtpToEmail = async (email: string): Promise<boolean> => {
-    try {
-      setLoading(true);
-      const { data, error } = await supabase
-        .from('users')
-        .select('id')
-        .eq('email', email)
-        .maybeSingle();
-        
-      if (error || !data) {
-        toast.error('Email không tồn tại trong hệ thống!');
-        return false;
-      }
-      
-      console.log(`Đã gửi OTP "123456" đến email ${email}`);
-      return true;
-    } catch (error) {
-      console.error(error);
-      toast.error('Lỗi kết nối.');
-      return false;
-    } finally {
-      setLoading(false);
-    }
+    void email;
+    toast.error('Khôi phục mật khẩu đang tạm khóa để bảo vệ tài khoản.');
+    return false;
   };
 
   const resetPassword = async (password: string): Promise<boolean> => {
-    try {
-      setLoading(true);
-      console.log(`Đổi mật khẩu mới: ${password}`);
-      return true;
-    } catch (error) {
-      console.error(error);
-      return false;
-    } finally {
-      setLoading(false);
-    }
+    void password;
+    toast.error('Khôi phục mật khẩu đang tạm khóa để bảo vệ tài khoản.');
+    return false;
   };
 
   const isAuthenticated = !!user;

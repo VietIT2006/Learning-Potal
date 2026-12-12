@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { useAuth } from '../../context/AuthContext';
+import api from '../../api';
 import { Send, User as UserIcon, MessageCircle, Image as ImageIcon, X } from 'lucide-react';
 
 interface ChatMessage {
@@ -239,30 +240,7 @@ function AdminChatDashboard() {
     try {
       setIsCreating(true);
       
-      // Kiểm tra trùng email
-      const { data: existing } = await supabase.from('users').select('id').eq('email', newSupport.email).maybeSingle();
-      if (existing) {
-        alert('Email này đã được sử dụng!');
-        return;
-      }
-
-      // Lấy max id
-      const { data: maxIdData } = await supabase.from('users').select('id').order('id', { ascending: false }).limit(1);
-      const nextId = maxIdData && maxIdData.length > 0 ? maxIdData[0].id + 1 : 1;
-
-      const newUser = {
-        id: nextId,
-        username: newSupport.email.split('@')[0],
-        email: newSupport.email,
-        password: newSupport.password,
-        full_name: newSupport.full_name,
-        role: 'support',
-        status: 'active',
-        join_date: new Date().toISOString().split('T')[0]
-      };
-
-      const { error } = await supabase.from('users').insert([newUser]);
-      if (error) throw error;
+      await api.post('/admin/create-support', newSupport);
       
       alert('Tạo tài khoản Support thành công!');
       setShowCreateModal(false);

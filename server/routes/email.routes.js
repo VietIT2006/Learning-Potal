@@ -1,10 +1,10 @@
 import express from 'express';
-import { sendOtp, sendCertificate, sendAdminEmail } from '../controllers/email.controller.js';
+import { sendCertificate, sendAdminEmail } from '../controllers/email.controller.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
 
 const router = express.Router();
 
-router.post('/send-otp', sendOtp);
-router.post('/send-certificate', sendCertificate);
-router.post('/send-admin-email', sendAdminEmail);
+router.post('/send-certificate', requireAuth, sendCertificate);
+router.post('/send-admin-email', requireAuth, requireAdmin, sendAdminEmail);
 
 export default router;

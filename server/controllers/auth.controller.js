@@ -5,6 +5,7 @@ import { getIpLocation } from '../utils/ipLocation.js';
 import { renderApprovalPage } from '../utils/htmlTemplate.js';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
+import { hashPassword, isPasswordHash, verifyPassword } from '../utils/password.js';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32) {
@@ -60,6 +61,9 @@ export async function createPendingLoginAndNotify(user, req) {
 export const loginRequest = async (req, res) => {
   try {
     const { email, password } = req.body;
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+      return res.status(400).json({ success: false, message: 'Email và mật khẩu là bắt buộc' });
+    }
     const { data: user, error } = await supabase
       .from('users')
       .select('*')
@@ -68,7 +72,11 @@ export const loginRequest = async (req, res) => {
 
     if (error || !user) return res.status(401).json({ success: false, message: 'Sai email hoặc mật khẩu' });
     
-    if (user.password !== password) {
+    const passwordValid = isPasswordHash(user.password)
+      ? await verifyPassword(password, user.password)
+      : user.password === password;
+
+    if (!passwordValid) {
       let ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress || req.socket.remoteAddress || 'Unknown IP';
       const locData = await getIpLocation(ip);
       ip = locData.ip;
@@ -95,10 +103,52 @@ export const loginRequest = async (req, res) => {
 
     if (user.status === 'inactive') return res.status(403).json({ success: false, message: 'Tài khoản đã bị khóa' });
 
+    // Migrate legacy plaintext credentials after a successful login.
+    if (!isPasswordHash(user.password)) {
+      const passwordHash = await hashPassword(password);
+      const { error: migrationError } = await supabase
+        .from('users')
+        .update({ password: passwordHash })
+        .eq('id', user.id)
+        .eq('password', user.password);
+      if (migrationError) console.error('Legacy password migration failed for user:', user.id);
+      user.password = passwordHash;
+    }
+
     const requestId = await createPendingLoginAndNotify(user, req);
     res.json({ success: true, pendingApproval: true, requestId });
   } catch (err) {
     res.status(500).json({ success: false, message: 'Lỗi server' });
+  }
+};
+
+export const registerUser = async (req, res) => {
+  try {
+    const { email, password, username, fullname } = req.body;
+    if (typeof email !== 'string' || typeof password !== 'string' || password.length < 12) {
+      return res.status(400).json({ success: false, message: 'Email không hợp lệ hoặc mật khẩu dưới 12 ký tự' });
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    const safeUsername = typeof username === 'string' && username.trim()
+      ? username.trim().slice(0, 80)
+      : normalizedEmail.split('@')[0];
+    const { data: existing } = await supabase.from('users').select('id').eq('email', normalizedEmail).maybeSingle();
+    if (existing) return res.status(409).json({ success: false, message: 'Email đã được sử dụng' });
+
+    const { error } = await supabase.from('users').insert({
+      username: safeUsername,
+      email: normalizedEmail,
+      password: await hashPassword(password),
+      full_name: typeof fullname === 'string' ? fullname.trim().slice(0, 120) : 'Người dùng mới',
+      role: 'user',
+      status: 'active',
+      join_date: new Date().toISOString().slice(0, 10),
+    });
+    if (error) throw error;
+    return res.status(201).json({ success: true, message: 'Đăng ký thành công' });
+  } catch (error) {
+    console.error('Registration failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Không thể tạo tài khoản' });
   }
 };
 

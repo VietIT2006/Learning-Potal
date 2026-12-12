@@ -5,6 +5,35 @@ import { createPendingLoginAndNotify } from './auth.controller.js';
 import { getIpLocation } from '../utils/ipLocation.js';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
+import { hashPassword, isPasswordHash, verifyPassword } from '../utils/password.js';
+
+export const createSupportUser = async (req, res) => {
+  const { full_name, email, password } = req.body;
+  if (typeof full_name !== 'string' || !full_name.trim() || typeof email !== 'string' || !email.includes('@') ||
+      typeof password !== 'string' || password.length < 12) {
+    return res.status(400).json({ success: false, message: 'Thông tin không hợp lệ hoặc mật khẩu dưới 12 ký tự' });
+  }
+
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+    const { data: existing } = await supabase.from('users').select('id').eq('email', normalizedEmail).maybeSingle();
+    if (existing) return res.status(409).json({ success: false, message: 'Email đã được sử dụng' });
+    const { error } = await supabase.from('users').insert({
+      username: normalizedEmail.split('@')[0],
+      email: normalizedEmail,
+      password: await hashPassword(password),
+      full_name: full_name.trim().slice(0, 120),
+      role: 'support',
+      status: 'active',
+      join_date: new Date().toISOString().slice(0, 10),
+    });
+    if (error) throw error;
+    return res.status(201).json({ success: true });
+  } catch (error) {
+    console.error('Support account creation failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Không thể tạo tài khoản hỗ trợ' });
+  }
+};
 
 export const adminLogin = async (req, res) => {
   try {
@@ -21,7 +50,10 @@ export const adminLogin = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Sai email hoặc mật khẩu' });
     }
 
-    if (user.password !== password) {
+    const passwordValid = isPasswordHash(user.password)
+      ? await verifyPassword(password, user.password)
+      : user.password === password;
+    if (!passwordValid) {
       let ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress || req.socket.remoteAddress || 'Unknown IP';
       const locData = await getIpLocation(ip);
       ip = locData.ip;
@@ -48,6 +80,16 @@ export const adminLogin = async (req, res) => {
 
     if (user.role !== 'admin' && user.role !== 'support') {
       return res.status(403).json({ success: false, message: 'Không có quyền truy cập' });
+    }
+
+    if (!isPasswordHash(user.password)) {
+      const passwordHash = await hashPassword(password);
+      const { error: migrationError } = await supabase
+        .from('users')
+        .update({ password: passwordHash })
+        .eq('id', user.id)
+        .eq('password', user.password);
+      if (migrationError) console.error('Legacy password migration failed for staff user:', user.id);
     }
 
     // Nếu là admin/support, kiểm tra 2FA

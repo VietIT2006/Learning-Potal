@@ -39,7 +39,6 @@ function toDb(data: any): any {
 export interface User {
   id: number
   username: string
-  password?: string
   role: string
   fullname: string
   email: string
@@ -52,19 +51,19 @@ export interface User {
   avatarUrl?: string
 }
 
-export async function getUsers(filters?: { username?: string; password?: string; role?: string }): Promise<User[]> {
-  let query = supabase.from('users').select('*, user_courses(course_id)')
+export async function getUsers(filters?: { username?: string; role?: string }): Promise<User[]> {
+  let query = supabase
+    .from('users')
+    .select('id, username, role, full_name, email, phone, join_date, status, balance, avatar_url, courses_enrolled_count, user_courses(course_id)')
   if (filters?.username) query = query.eq('username', filters.username)
-  if (filters?.password) query = query.eq('password', filters.password)
   if (filters?.role) query = query.eq('role', filters.role)
 
   const { data, error } = await query
   if (error) throw error
 
   const users = (data || []).map(row => {
-    const userDb = { ...row }
-    const coursesEnrolled = (userDb.user_courses || []).map((e: any) => e.course_id)
-    delete userDb.user_courses
+    const { user_courses: userCourses, ...userDb } = row as typeof row & { user_courses?: { course_id: number }[] }
+    const coursesEnrolled = (userCourses || []).map((e: any) => e.course_id)
 
     const user = fromDb<User>(userDb)
     user.coursesEnrolled = coursesEnrolled
@@ -77,47 +76,6 @@ export async function getUsers(filters?: { username?: string; password?: string;
 export async function getUserById(id: number): Promise<User | null> {
   const users = await getUsers()
   return users.find(u => u.id === id) || null
-}
-
-export async function loginUser(username: string, password: string): Promise<User | null> {
-  const users = await getUsers({ username, password })
-  return users.length > 0 ? users[0] : null
-}
-
-export async function registerUser(info: {
-  username: string
-  password: string
-  fullname: string
-  email: string
-  phone?: string
-}): Promise<{ message: string; user?: { username: string; id: number } }> {
-  // Check existing
-  const { data: existing } = await supabase
-    .from('users')
-    .select('id')
-    .or(`username.eq.${info.username},email.eq.${info.email}`)
-    .limit(1)
-
-  if (existing && existing.length > 0) {
-    throw new Error('Tên đăng nhập hoặc Email đã tồn tại')
-  }
-
-  const newId = Math.floor(Math.random() * 2000000000)
-  const { error } = await supabase.from('users').insert({
-    id: newId,
-    username: info.username,
-    password: info.password,
-    fullname: info.fullname,
-    email: info.email,
-    phone: info.phone || null,
-    role: 'user',
-    status: 'active',
-    join_date: new Date().toISOString().split('T')[0],
-    courses_enrolled_count: 0,
-  })
-
-  if (error) throw error
-  return { message: 'Đăng ký thành công', user: { username: info.username, id: newId } }
 }
 
 export async function deleteUser(id: number): Promise<void> {
