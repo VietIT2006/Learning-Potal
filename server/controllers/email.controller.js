@@ -25,7 +25,7 @@ export const sendCertificate = async (req, res) => {
   }
   const safeCourseName = String(courseName || 'Khoa hoc').replace(/[^\p{L}\p{N}_ -]/gu, '').slice(0, 80);
   const mailOptions = {
-    from: `"LearnHub Certification" <${process.env.VITE_EMAIL_USER}>`,
+    from: `"LearnHub Certification" <${process.env.EMAIL_USER}>`,
     to: email,
     subject: `🎓 Chúc mừng! Chứng chỉ khóa học ${courseName} của bạn`,
     html: `
@@ -65,7 +65,8 @@ export const sendAdminEmail = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Thiếu thông tin người nhận, tiêu đề hoặc nội dung' });
   }
 
-  if (emails.length > 100 || typeof subject !== 'string' || subject.length > 160 || typeof content !== 'string' || content.length > 10000) {
+  if (emails.length > 100 || emails.some((email) => typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) ||
+      typeof subject !== 'string' || subject.length > 160 || /[\r\n]/.test(subject) || typeof content !== 'string' || content.length > 10000) {
     return res.status(400).json({ success: false, message: 'Thông tin email vượt giới hạn cho phép' });
   }
 
@@ -75,7 +76,7 @@ export const sendAdminEmail = async (req, res) => {
   if (level === 'success') color = '#10b981';
 
   const mailOptions = {
-    from: `"LearnHub System" <${process.env.VITE_EMAIL_USER}>`,
+    from: `"LearnHub System" <${process.env.EMAIL_USER}>`,
     to: emails.join(','), // Gửi BCC hoặc To danh sách
     subject: subject,
     html: `

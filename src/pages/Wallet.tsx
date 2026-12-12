@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { verifyAndDeposit, getUserTransactions } from '../lib/supabaseService';
+import { getUserTransactions } from '../lib/supabaseService';
+import api from '../api';
 import { Wallet as WalletIcon, CreditCard, ArrowRight, Loader2, CheckCircle, XCircle, History } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -48,19 +49,12 @@ export default function Wallet() {
   const verifyPayment = async (orderCode: number) => {
     try {
       setVerifying(true);
-      const res = await fetch(`http://localhost:3001/api/payment-info/${orderCode}`);
-      const result = await res.json();
+      const { data: result } = await api.get(`/payment-status/${orderCode}`);
       
-      if (result.error === 0 && result.data) {
-        if (result.data.status === 'PAID') {
-          // Ghi nhận vào DB
-          const success = await verifyAndDeposit(user!.id, orderCode, result.data.amount);
-          if (success) {
-            toast.success(`Nạp thành công ${new Intl.NumberFormat('vi-VN').format(result.data.amount)} VNĐ!`);
-            await refreshUser();
-          } else {
-            toast.error('Giao dịch này đã được xử lý trước đó.');
-          }
+      if (result.success && result.data) {
+        if (result.data.status === 'paid') {
+          toast.success(`Nạp thành công ${new Intl.NumberFormat('vi-VN').format(result.data.amount)} VNĐ!`);
+          await refreshUser();
         } else {
           toast.error('Giao dịch chưa hoàn thành hoặc bị hủy.');
         }
@@ -91,19 +85,8 @@ export default function Wallet() {
 
     try {
       setLoading(true);
-      const res = await fetch('http://localhost:3001/api/create-payment-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: numAmount,
-          description: `Nap tien user ${user?.id}`,
-          returnUrl: window.location.href,
-          cancelUrl: window.location.href
-        })
-      });
-
-      const result = await res.json();
-      if (result.error === 0 && result.data?.checkoutUrl) {
+      const { data: result } = await api.post('/create-payment-link', { amount: numAmount });
+      if (result.success && result.data?.checkoutUrl) {
         window.location.href = result.data.checkoutUrl;
       } else {
         toast.error('Không thể tạo link thanh toán.');

@@ -199,7 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const { data, error } = await supabase
         .from('users')
-        .select('id, username, email, full_name, fullname, role, status, join_date, joinDate, phone, balance, avatar_url, avatarUrl, two_factor_secret')
+        .select('id, username, email, full_name, fullname, role, status, join_date, joinDate, phone, balance, avatar_url, avatarUrl, two_factor_enabled')
         .eq('email', email)
         .single();
 
@@ -225,7 +225,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           balance: data.balance || 0,
           coursesEnrolled,
           avatarUrl: data.avatar_url || data.avatarUrl,
-          is2FAEnabled: !!data.two_factor_secret,
+          is2FAEnabled: !!data.two_factor_enabled,
         };
 
         // Kiểm tra Top 1

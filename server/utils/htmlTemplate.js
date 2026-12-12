@@ -78,3 +78,14 @@ export const renderApprovalPage = (status, message) => {
     </html>
   `;
 };
+
+export const renderLoginApprovalForm = (requestId) => `<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Xác nhận đăng nhập LearnHub</title>
+<body style="font:16px system-ui;max-width:32rem;margin:10vh auto;padding:2rem;color:#0f172a">
+<h1>Xác nhận đăng nhập LearnHub</h1><p>Nếu bạn vừa yêu cầu đăng nhập, hãy chọn một hành động bên dưới.</p>
+<form method="post" action="/api/auth/email-approve" style="display:flex;gap:1rem">
+<input type="hidden" name="id" value="${encodeURIComponent(requestId)}">
+<button name="action" value="approve" style="padding:1rem;background:#059669;color:white;border:0;border-radius:.5rem">Chấp nhận</button>
+<button name="action" value="reject" style="padding:1rem;background:#e11d48;color:white;border:0;border-radius:.5rem">Từ chối</button>
+</form></body></html>`;

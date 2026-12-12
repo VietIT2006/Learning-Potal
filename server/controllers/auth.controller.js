@@ -2,7 +2,7 @@ import supabase from '../config/supabase.js';
 import transporter from '../config/nodemailer.js';
 import { loginRequests } from '../store/store.js';
 import { getIpLocation } from '../utils/ipLocation.js';
-import { renderApprovalPage } from '../utils/htmlTemplate.js';
+import { renderApprovalPage, renderLoginApprovalForm } from '../utils/htmlTemplate.js';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { hashPassword, isPasswordHash, verifyPassword } from '../utils/password.js';
@@ -16,7 +16,7 @@ const publicUser = ({ password, two_factor_secret, ...user }) => user;
 
 // Helper: Tạo Pending Login và gửi thông báo
 export async function createPendingLoginAndNotify(user, req) {
-  let ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress || req.socket.remoteAddress || 'Unknown IP';
+  let ip = req.ip || req.socket.remoteAddress || 'Unknown IP';
   
   const locData = await getIpLocation(ip);
   ip = locData.ip;
@@ -37,7 +37,7 @@ export async function createPendingLoginAndNotify(user, req) {
 
   // Gửi email xác nhận cho Người dùng (User) đang cố gắng đăng nhập
   const mailOptions = {
-    from: `"LearnHub Security" <${process.env.VITE_EMAIL_USER}>`,
+    from: `"LearnHub Security" <${process.env.EMAIL_USER}>`,
     to: user.email, // Gửi về email của chính user đó
     subject: `🚨 Xác nhận yêu cầu đăng nhập LearnHub`,
     html: `
@@ -46,11 +46,10 @@ export async function createPendingLoginAndNotify(user, req) {
       <p><strong>Tài khoản:</strong> ${user.email} (${user.role})</p>
       <p><strong>IP:</strong> ${ip}</p>
       <p><strong>Vị trí:</strong> ${location}</p>
-      <p><strong>Thiết bị:</strong> ${req.headers['user-agent']}</p>
+      <p><strong>Thiết bị:</strong> ${String(req.headers['user-agent'] || 'Unknown Device').replace(/[&<>"']/g, '')}</p>
       <p>Nếu đây là bạn, vui lòng bấm CHẤP NHẬN để đăng nhập. Nếu không, hãy bấm TỪ CHỐI để bảo vệ tài khoản.</p>
       <br/>
-      <a href="http://localhost:3001/api/auth/email-approve?id=${requestId}&action=approve" style="padding: 10px 20px; background: #10b981; color: white; text-decoration: none; border-radius: 5px;">✅ CHẤP NHẬN ĐĂNG NHẬP</a>
-      <a href="http://localhost:3001/api/auth/email-approve?id=${requestId}&action=reject" style="padding: 10px 20px; background: #ef4444; color: white; text-decoration: none; border-radius: 5px; margin-left: 10px;">❌ TỪ CHỐI</a>
+      <a href="${process.env.API_PUBLIC_URL || 'http://localhost:3001'}/api/auth/email-approve?id=${requestId}">Mở trang xác nhận</a>
     `
   };
   transporter.sendMail(mailOptions).catch(console.error);
@@ -71,19 +70,23 @@ export const loginRequest = async (req, res) => {
       .single();
 
     if (error || !user) return res.status(401).json({ success: false, message: 'Sai email hoặc mật khẩu' });
+    const { data: credential, error: credentialError } = await supabase
+      .from('user_credentials').select('password_hash').eq('user_id', user.id).maybeSingle();
+    if (credentialError || !credential) return res.status(401).json({ success: false, message: 'Sai email hoặc mật khẩu' });
     
-    const passwordValid = isPasswordHash(user.password)
-      ? await verifyPassword(password, user.password)
-      : user.password === password;
+    const storedPassword = credential.password_hash;
+    const passwordValid = isPasswordHash(storedPassword)
+      ? await verifyPassword(password, storedPassword)
+      : storedPassword === password;
 
     if (!passwordValid) {
-      let ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress || req.socket.remoteAddress || 'Unknown IP';
+      let ip = req.ip || req.socket.remoteAddress || 'Unknown IP';
       const locData = await getIpLocation(ip);
       ip = locData.ip;
       const location = locData.location;
 
       const mailOptions = {
-        from: `"LearnHub Security" <${process.env.VITE_EMAIL_USER}>`,
+        from: `"LearnHub Security" <${process.env.EMAIL_USER}>`,
         to: user.email,
         subject: `🚨 Cảnh báo đăng nhập sai mật khẩu`,
         html: `
@@ -104,15 +107,14 @@ export const loginRequest = async (req, res) => {
     if (user.status === 'inactive') return res.status(403).json({ success: false, message: 'Tài khoản đã bị khóa' });
 
     // Migrate legacy plaintext credentials after a successful login.
-    if (!isPasswordHash(user.password)) {
+    if (!isPasswordHash(storedPassword)) {
       const passwordHash = await hashPassword(password);
       const { error: migrationError } = await supabase
-        .from('users')
-        .update({ password: passwordHash })
-        .eq('id', user.id)
-        .eq('password', user.password);
+        .from('user_credentials')
+        .update({ password_hash: passwordHash, updated_at: new Date().toISOString() })
+        .eq('user_id', user.id)
+        .eq('password_hash', storedPassword);
       if (migrationError) console.error('Legacy password migration failed for user:', user.id);
-      user.password = passwordHash;
     }
 
     const requestId = await createPendingLoginAndNotify(user, req);
@@ -135,16 +137,23 @@ export const registerUser = async (req, res) => {
     const { data: existing } = await supabase.from('users').select('id').eq('email', normalizedEmail).maybeSingle();
     if (existing) return res.status(409).json({ success: false, message: 'Email đã được sử dụng' });
 
-    const { error } = await supabase.from('users').insert({
+    const { data: newUser, error } = await supabase.from('users').insert({
       username: safeUsername,
       email: normalizedEmail,
-      password: await hashPassword(password),
       full_name: typeof fullname === 'string' ? fullname.trim().slice(0, 120) : 'Người dùng mới',
       role: 'user',
       status: 'active',
       join_date: new Date().toISOString().slice(0, 10),
-    });
+    }).select('id').single();
     if (error) throw error;
+    const { error: credentialError } = await supabase.from('user_credentials').insert({
+      user_id: newUser.id,
+      password_hash: await hashPassword(password),
+    });
+    if (credentialError) {
+      await supabase.from('users').delete().eq('id', newUser.id);
+      throw credentialError;
+    }
     return res.status(201).json({ success: true, message: 'Đăng ký thành công' });
   } catch (error) {
     console.error('Registration failed:', error.message);
@@ -157,6 +166,10 @@ export const checkLoginStatus = (req, res) => {
   const reqData = loginRequests[requestId];
   
   if (!reqData) return res.json({ status: 'not_found' });
+  if (Date.now() - reqData.timestamp > 10 * 60 * 1000) {
+    delete loginRequests[requestId];
+    return res.json({ status: 'not_found' });
+  }
   
   if (reqData.status === 'approved') {
     const token = jwt.sign(
@@ -189,21 +202,36 @@ export const checkLoginStatus = (req, res) => {
 };
 
 export const emailApprove = (req, res) => {
-  const { id, action } = req.query;
+  const { id } = req.query;
   const reqData = loginRequests[id];
   if (!reqData) return res.send(renderApprovalPage('warning', 'Yêu cầu không tồn tại, đã hết hạn hoặc đã được xử lý. Vui lòng thử lại.'));
-  
+  if (Date.now() - reqData.timestamp > 10 * 60 * 1000) {
+    delete loginRequests[id];
+    return res.send(renderApprovalPage('warning', 'Yêu cầu đăng nhập đã hết hạn. Vui lòng thử lại.'));
+  }
+  return res.type('html').send(renderLoginApprovalForm(String(id)));
+};
+
+export const emailApproveAction = (req, res) => {
+  const { id, action } = req.body;
+  const reqData = loginRequests[id];
+  if (!reqData || Date.now() - reqData.timestamp > 10 * 60 * 1000) {
+    if (reqData) delete loginRequests[id];
+    return res.send(renderApprovalPage('warning', 'Yêu cầu không tồn tại hoặc đã hết hạn. Vui lòng thử lại.'));
+  }
   if (action === 'approve') {
     reqData.status = 'approved';
     res.send(renderApprovalPage('success', 'Đã CHẤP NHẬN đăng nhập thành công!<br/>Trình duyệt ở thiết bị kia sẽ tự động đăng nhập.'));
-  } else {
+  } else if (action === 'reject') {
     reqData.status = 'rejected';
     res.send(renderApprovalPage('error', 'Đã TỪ CHỐI đăng nhập thành công để bảo vệ tài khoản.'));
-  }
+  } else return res.status(400).send(renderApprovalPage('warning', 'Hành động không hợp lệ.'));
 };
 
 export const getPendingLogins = (req, res) => {
-  const pending = Object.values(loginRequests).filter(r => r.status === 'pending');
+  const pending = Object.values(loginRequests)
+    .filter(r => r.status === 'pending' && Date.now() - r.timestamp <= 10 * 60 * 1000)
+    .map(({ user, ...request }) => ({ ...request, user: publicUser(user) }));
   res.json({ success: true, requests: pending });
 };
 

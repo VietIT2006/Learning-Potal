@@ -745,38 +745,6 @@ export async function getUserTransactions(userId: number): Promise<any[]> {
   return data || [];
 }
 
-export async function verifyAndDeposit(userId: number, orderCode: number, amount: number): Promise<boolean> {
-  // Check if transaction already exists
-  const { data: existingTx } = await supabase
-    .from('transactions')
-    .select('id')
-    .like('description', `%Mã GD: ${orderCode}%`)
-    .limit(1);
-
-  if (existingTx && existingTx.length > 0) {
-    return false; // Already deposited
-  }
-
-  // Record transaction
-  const { error: txError } = await supabase.from('transactions').insert({
-    user_id: userId,
-    amount: amount,
-    type: 'deposit',
-    description: `Nạp tiền qua PayOS (Mã GD: ${orderCode})`
-  });
-
-  if (txError) throw txError;
-
-  // Update user balance
-  const { data: user } = await supabase.from('users').select('balance').eq('id', userId).single();
-  const currentBalance = user?.balance || 0;
-  
-  const { error: updateError } = await supabase.from('users').update({ balance: currentBalance + amount }).eq('id', userId);
-  if (updateError) throw updateError;
-  
-  return true;
-}
-
 export async function toggleUserStatus(userId: number, currentStatus: string): Promise<boolean> {
   const newStatus = currentStatus === 'inactive' ? 'active' : 'inactive';
   const { error } = await supabase.from('users').update({ status: newStatus }).eq('id', userId);

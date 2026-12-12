@@ -34,7 +34,9 @@ npm install
 ```
 
 ### 2. Cấu hình biến môi trường
-Tạo file `.env` ở thư mục gốc và cung cấp các thông tin cần thiết (Supabase URL, API Key, Cấu hình SMTP cho mailer, cấu hình PayOS...).
+Tạo file `.env` từ `.env.example`. Chỉ `VITE_SUPABASE_URL` và `VITE_SUPABASE_ANON_KEY` được dùng ở trình duyệt. Các biến `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `EMAIL_*`, `PAYOS_*` và `API_PUBLIC_URL` chỉ dành cho server; tuyệt đối không đặt chúng dưới tiền tố `VITE_`.
+
+Trước khi bật đăng ký và nạp ví, chạy `server/migrations/001_security_baseline.sql` trong Supabase SQL Editor. Mật khẩu cũ dạng rõ được nâng cấp thành hash khi tài khoản đăng nhập thành công; migration SQL tự cấp ID cho tài khoản mới và tạo sổ nạp ví. Cấu hình URL webhook PayOS trỏ tới `${API_PUBLIC_URL}/api/payment-webhook`.
 
 ### 3. Chạy dự án (Môi trường Dev)
 Dự án sử dụng `concurrently` để chạy song song Frontend và Backend. Chỉ cần chạy 1 lệnh duy nhất:

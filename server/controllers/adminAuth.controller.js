@@ -6,6 +6,7 @@ import { getIpLocation } from '../utils/ipLocation.js';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
 import { hashPassword, isPasswordHash, verifyPassword } from '../utils/password.js';
+import { randomInt } from 'node:crypto';
 
 export const createSupportUser = async (req, res) => {
   const { full_name, email, password } = req.body;
@@ -18,16 +19,23 @@ export const createSupportUser = async (req, res) => {
     const normalizedEmail = email.trim().toLowerCase();
     const { data: existing } = await supabase.from('users').select('id').eq('email', normalizedEmail).maybeSingle();
     if (existing) return res.status(409).json({ success: false, message: 'Email đã được sử dụng' });
-    const { error } = await supabase.from('users').insert({
+    const { data: newUser, error } = await supabase.from('users').insert({
       username: normalizedEmail.split('@')[0],
       email: normalizedEmail,
-      password: await hashPassword(password),
       full_name: full_name.trim().slice(0, 120),
       role: 'support',
       status: 'active',
       join_date: new Date().toISOString().slice(0, 10),
-    });
+    }).select('id').single();
     if (error) throw error;
+    const { error: credentialError } = await supabase.from('user_credentials').insert({
+      user_id: newUser.id,
+      password_hash: await hashPassword(password),
+    });
+    if (credentialError) {
+      await supabase.from('users').delete().eq('id', newUser.id);
+      throw credentialError;
+    }
     return res.status(201).json({ success: true });
   } catch (error) {
     console.error('Support account creation failed:', error.message);
@@ -46,13 +54,17 @@ export const adminLogin = async (req, res) => {
       .eq('email', email)
       .single();
 
-    if (error || !user) {
+    if (error || !user || user.status === 'inactive') {
       return res.status(401).json({ success: false, message: 'Sai email hoặc mật khẩu' });
     }
 
-    const passwordValid = isPasswordHash(user.password)
-      ? await verifyPassword(password, user.password)
-      : user.password === password;
+    const { data: credential, error: credentialError } = await supabase
+      .from('user_credentials').select('password_hash, two_factor_secret').eq('user_id', user.id).maybeSingle();
+    if (credentialError || !credential) return res.status(401).json({ success: false, message: 'Sai email hoặc mật khẩu' });
+    const storedPassword = credential.password_hash;
+    const passwordValid = isPasswordHash(storedPassword)
+      ? await verifyPassword(password, storedPassword)
+      : storedPassword === password;
     if (!passwordValid) {
       let ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress || req.socket.remoteAddress || 'Unknown IP';
       const locData = await getIpLocation(ip);
@@ -60,7 +72,7 @@ export const adminLogin = async (req, res) => {
       const location = locData.location;
 
       const mailOptions = {
-        from: `"LearnHub Security" <${process.env.VITE_EMAIL_USER}>`,
+        from: `"LearnHub Security" <${process.env.EMAIL_USER}>`,
         to: user.email,
         subject: `🚨 Cảnh báo đăng nhập sai mật khẩu (Admin/Support)`,
         html: `
@@ -82,18 +94,18 @@ export const adminLogin = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Không có quyền truy cập' });
     }
 
-    if (!isPasswordHash(user.password)) {
+    if (!isPasswordHash(storedPassword)) {
       const passwordHash = await hashPassword(password);
       const { error: migrationError } = await supabase
-        .from('users')
-        .update({ password: passwordHash })
-        .eq('id', user.id)
-        .eq('password', user.password);
+        .from('user_credentials')
+        .update({ password_hash: passwordHash, updated_at: new Date().toISOString() })
+        .eq('user_id', user.id)
+        .eq('password_hash', storedPassword);
       if (migrationError) console.error('Legacy password migration failed for staff user:', user.id);
     }
 
     // Nếu là admin/support, kiểm tra 2FA
-    if (!user.two_factor_secret) {
+    if (!credential.two_factor_secret) {
       // Chưa cài 2FA -> Chuyển sang chờ duyệt luôn
       const requestId = await createPendingLoginAndNotify(user, req);
       return res.json({
@@ -121,13 +133,18 @@ export const adminLogin = async (req, res) => {
 export const sendBackupOtp = async (req, res) => {
   try {
     const { email } = req.body;
+    if (typeof email !== 'string' || !email.includes('@')) return res.status(400).json({ success: false });
+    const { data: user } = await supabase.from('users').select('id, role, status').eq('email', email).maybeSingle();
+    if (!user || !['admin', 'support'].includes(user.role) || user.status === 'inactive') {
+      return res.status(200).json({ success: true, message: 'Nếu tài khoản hợp lệ, mã sẽ được gửi.' });
+    }
     
     // Gửi OTP qua email
-    const emailOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    const emailOtp = String(randomInt(100000, 1000000));
     emailOtpStore[email] = { otp: emailOtp, expires: Date.now() + 5 * 60000 };
 
     const mailOptions = {
-      from: `"LearnHub System" <${process.env.VITE_EMAIL_USER}>`,
+      from: `"LearnHub System" <${process.env.EMAIL_USER}>`,
       to: email,
       subject: 'Mã xác thực dự phòng 2FA',
       html: `<h2>Mã OTP dự phòng của bạn là: ${emailOtp}</h2><p>Mã này có hiệu lực trong 5 phút.</p>`
@@ -161,7 +178,7 @@ export const confirm2FA = async (req, res) => {
       secret: secret,
       encoding: 'base32',
       token: code,
-      window: 4
+      window: 1
     });
 
     if (!isValid) {
@@ -169,14 +186,15 @@ export const confirm2FA = async (req, res) => {
     }
 
     // Lưu vào database
-    const { error: updateError } = await supabase.from('users').update({ 
+    const { error: updateError } = await supabase.from('user_credentials').update({
       two_factor_secret: secret,
-      two_factor_enabled: true 
-    }).eq('id', req.auth.id);
+      updated_at: new Date().toISOString(),
+    }).eq('user_id', req.auth.id);
 
     if (updateError) {
-      return res.status(500).json({ success: false, message: 'Lỗi Database: Cột two_factor_secret không tồn tại. Vui lòng thêm cột này vào bảng users trên Supabase.' });
+      return res.status(500).json({ success: false, message: 'Không thể cập nhật bảo mật 2 lớp.' });
     }
+    await supabase.from('users').update({ two_factor_enabled: true }).eq('id', req.auth.id);
 
     res.json({ success: true, message: 'Cài đặt xác minh 2 lớp thành công!' });
   } catch (err) {
@@ -188,14 +206,15 @@ export const confirm2FA = async (req, res) => {
 export const disable2FA = async (req, res) => {
   try {
     // Lưu vào database
-    const { error: updateError } = await supabase.from('users').update({ 
+    const { error: updateError } = await supabase.from('user_credentials').update({
       two_factor_secret: null,
-      two_factor_enabled: false 
-    }).eq('id', req.auth.id);
+      updated_at: new Date().toISOString(),
+    }).eq('user_id', req.auth.id);
 
     if (updateError) {
       return res.status(500).json({ success: false, message: 'Lỗi khi hủy 2FA.' });
     }
+    await supabase.from('users').update({ two_factor_enabled: false }).eq('id', req.auth.id);
 
     res.json({ success: true, message: 'Đã tắt xác minh 2 bước thành công!' });
   } catch (err) {
@@ -216,16 +235,21 @@ export const verify2FA = async (req, res) => {
       .single();
 
     if (error || !user) return res.status(401).json({ success: false, message: 'User không tồn tại' });
+    if (!['admin', 'support'].includes(user.role) || user.status === 'inactive') {
+      return res.status(403).json({ success: false, message: 'Không có quyền truy cập' });
+    }
 
+    const { data: credential } = await supabase.from('user_credentials')
+      .select('two_factor_secret').eq('user_id', user.id).maybeSingle();
     let isValid = false;
 
     // Kiểm tra Authenticator App
-    if (user.two_factor_secret) {
+    if (credential?.two_factor_secret) {
       isValid = speakeasy.totp.verify({
-        secret: user.two_factor_secret,
+        secret: credential.two_factor_secret,
         encoding: 'base32',
         token: code,
-        window: 4 // allow 2 minutes drift
+      window: 1
       });
     }
 
