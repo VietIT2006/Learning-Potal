@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import {
   loginRequest,
   checkLoginStatus,
@@ -17,7 +18,7 @@ router.get('/auth/email-approve', emailApprove);
 router.post('/auth/refresh', refreshToken);
 
 // Admin dashboard routes for regular users' pending logins
-router.get('/admin/pending-logins', getPendingLogins);
-router.post('/admin/approve-login', approveLogin);
+router.get('/admin/pending-logins', requireAuth, requireAdmin, getPendingLogins);
+router.post('/admin/approve-login', requireAuth, requireAdmin, approveLogin);
 
 export default router;

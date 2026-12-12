@@ -101,8 +101,7 @@ export const sendBackupOtp = async (req, res) => {
 
 export const setup2FA = async (req, res) => {
   try {
-    const { email } = req.body;
-    const secretData = speakeasy.generateSecret({ name: 'LearnHub (Admin)', issuer: 'LearnHub' });
+    const secretData = speakeasy.generateSecret({ name: `LearnHub (${req.auth.email})`, issuer: 'LearnHub' });
     const qrCodeUrl = await QRCode.toDataURL(secretData.otpauth_url);
     
     res.json({ success: true, secret: secretData.base32, qrCodeUrl });
@@ -114,7 +113,7 @@ export const setup2FA = async (req, res) => {
 
 export const confirm2FA = async (req, res) => {
   try {
-    const { email, secret, code } = req.body;
+    const { secret, code } = req.body;
     
     const isValid = speakeasy.totp.verify({
       secret: secret,
@@ -131,7 +130,7 @@ export const confirm2FA = async (req, res) => {
     const { error: updateError } = await supabase.from('users').update({ 
       two_factor_secret: secret,
       two_factor_enabled: true 
-    }).eq('email', email);
+    }).eq('id', req.auth.id);
 
     if (updateError) {
       return res.status(500).json({ success: false, message: 'Lỗi Database: Cột two_factor_secret không tồn tại. Vui lòng thêm cột này vào bảng users trên Supabase.' });
@@ -146,13 +145,11 @@ export const confirm2FA = async (req, res) => {
 
 export const disable2FA = async (req, res) => {
   try {
-    const { email } = req.body;
-    
     // Lưu vào database
     const { error: updateError } = await supabase.from('users').update({ 
       two_factor_secret: null,
       two_factor_enabled: false 
-    }).eq('email', email);
+    }).eq('id', req.auth.id);
 
     if (updateError) {
       return res.status(500).json({ success: false, message: 'Lỗi khi hủy 2FA.' });

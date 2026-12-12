@@ -6,7 +6,12 @@ import { renderApprovalPage } from '../utils/htmlTemplate.js';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'learnhub-super-secret-key-2026';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET || JWT_SECRET.length < 32) {
+  throw new Error('JWT_SECRET must be configured with at least 32 characters');
+}
+
+const publicUser = ({ password, two_factor_secret, ...user }) => user;
 
 // Helper: Tạo Pending Login và gửi thông báo
 export async function createPendingLoginAndNotify(user, req) {
@@ -121,7 +126,7 @@ export const checkLoginStatus = (req, res) => {
       status: 'approved',
       token: token,
       refreshToken: refreshToken,
-      user: reqData.user
+      user: publicUser(reqData.user)
     });
   }
   
@@ -193,7 +198,7 @@ export const refreshToken = async (req, res) => {
       success: true,
       token: newToken,
       refreshToken: newRefreshToken,
-      user: user
+      user: publicUser(user)
     });
   } catch (err) {
     return res.status(401).json({ success: false, message: 'Refresh token hết hạn hoặc không hợp lệ' });
